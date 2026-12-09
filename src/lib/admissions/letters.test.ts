@@ -82,9 +82,11 @@ test("B2/B3: missing optional data renders placeholders, never undefined", () =>
   assert.match(html, /Batch<\/th><td>—/);
 });
 
-test("B2/B3: non-https logo is dropped", () => {
+test("B2/B3: letterhead always uses the embedded brand logo and ignores org-supplied logo URLs", () => {
   const { html } = renderLetterHtml("offer", base({ org: { name: "X", logoUrl: "javascript:alert(1)" } }));
-  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.match(html, /<img src="data:image\/png;base64,/);
+  assert.match(html, /Airborne Aviation Private Limited/);
 });
 
 test("B2/B3: approved copy is escaped, tokens substituted, and draft banner removed", () => {
