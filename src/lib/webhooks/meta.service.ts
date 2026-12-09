@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PrismaClient, Prisma, LeadSource, LeadStatus } from "@prisma/client";
 import type { EmitLeadCreatedInput } from "@/lib/automation/emit-lead-created";
+import type { RepeatEnquiryInput } from "@/lib/leads/repeat-enquiry";
 import { contactCandidates } from "@/lib/messaging/phone";
 
 // ─── Meta/Facebook Lead Ads webhook contract ─────────────────────────────────
@@ -81,6 +82,8 @@ export type MetaWebhookDb = Pick<
 export interface MetaWebhookDeps {
   db: MetaWebhookDb;
   emitLeadCreated: (input: EmitLeadCreatedInput) => Promise<void>;
+  /** Repeat enquiry on an existing phone (reopen lost lead, score up, re-call). */
+  handleRepeatEnquiry?: (input: RepeatEnquiryInput) => Promise<unknown>;
   writeAudit: (input: {
     orgId: string;
     action: string;
@@ -387,6 +390,15 @@ export async function processMetaLeadGen(params: {
         actorName: ACTOR_NAME,
         ipAddress: IP_ADDRESS,
       });
+      // New leadgenId for a known phone = a genuine repeat enquiry.
+      await deps.handleRepeatEnquiry?.({
+        orgId,
+        leadId: existing.id,
+        source: SOURCE,
+        channel: "facebook_lead_form",
+        courseInterest,
+        submissionId: leadgenId,
+      });
     }
     log({ event: "facebook_leadgen_duplicate", leadgenId, leadId: existing.id, timestamp: now().toISOString() });
     return { kind: "duplicate", leadId: existing.id, test: isTest };
@@ -448,7 +460,7 @@ export async function processMetaLeadGen(params: {
       // unique(orgId, phone) — a lead already exists for this phone; converge.
       const raced = await db.lead.findFirst({
         where: { orgId, phone: normalizedPhone },
-        select: { id: true, name: true, courseInterest: true, status: true },
+        select: { id: true, name: true, courseInterest: true, status: true, customFields: true },
       });
       if (raced) {
         if (!isTest && raced.status !== "TEST_LEAD") {
@@ -461,6 +473,18 @@ export async function processMetaLeadGen(params: {
             actorName: ACTOR_NAME,
             ipAddress: IP_ADDRESS,
           });
+          // Concurrent delivery of the SAME leadgenId is a replay, not a repeat.
+          const racedCf = (raced.customFields ?? {}) as Record<string, unknown>;
+          if (racedCf.leadgenId !== leadgenId) {
+            await deps.handleRepeatEnquiry?.({
+              orgId,
+              leadId: raced.id,
+              source: SOURCE,
+              channel: "facebook_lead_form",
+              courseInterest,
+              submissionId: leadgenId,
+            });
+          }
         }
         log({ event: "facebook_leadgen_duplicate", leadgenId, leadId: raced.id, timestamp: now().toISOString() });
         return { kind: "duplicate", leadId: raced.id, test: isTest };

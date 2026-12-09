@@ -8,6 +8,7 @@ import { safeEqualString } from "@/lib/utils/crypto";
 import { generateResourceToken } from "@/lib/utils/resource-token";
 import { publicLeadSchema } from "@/lib/validations/public-lead.schema";
 import { emitLeadCreated } from "@/lib/automation/emit-lead-created";
+import { handleRepeatEnquiry } from "@/lib/leads/repeat-enquiry";
 import { AuditService } from "@/lib/services/audit.service";
 import { ActivityFeedService } from "@/lib/services/activity.service";
 import { checkMaintenance } from "@/lib/middleware/maintenance";
@@ -262,6 +263,17 @@ export async function POST(req: NextRequest) {
               },
             }),
           ]);
+          // A restored lead may still carry a lost status — same reopen rules.
+          await handleRepeatEnquiry({
+            orgId: org.id,
+            leadId: existingByPhone.id,
+            source: leadSource,
+            channel: source ?? "website",
+            courseInterest,
+            submissionId: requestUuid,
+            utmCampaign: utmCampaign ?? null,
+            utmSource: utmSource ?? null,
+          });
           await AuditService.write({
             orgId: org.id,
             action: "lead.restored",
@@ -291,33 +303,18 @@ export async function POST(req: NextRequest) {
         }
         if (existingByPhone) {
           // Task CRM-02: Do not reject repeat enquiry with 409.
-          // Add re-enquiry activity and return 200 with gateToken.
-          await prisma.$transaction([
-            prisma.lead.update({
-              where: { id: existingByPhone.id },
-              data: {
-                lastActivityAt: new Date(),
-                ...(courseInterest ? { courseInterest } : {}),
-              },
-            }),
-            prisma.leadActivity.create({
-              data: {
-                leadId: existingByPhone.id,
-                orgId: org.id,
-                activityType: "NOTE",
-                title: "Repeat enquiry received",
-                notes: `Repeat enquiry received via ${leadSource.replace("_", " ")}${courseInterest ? ` for ${courseInterest}` : ""}.`,
-                completedAt: new Date(),
-                metadata: {
-                  source: leadSource,
-                  webSource: source ?? "website",
-                  repeatEnquiry: true,
-                  utmCampaign: utmCampaign ?? null,
-                  utmSource: utmSource ?? null,
-                },
-              },
-            }),
-          ]);
+          // Record the re-enquiry (note + score boost), reopen a lost lead to
+          // NEW, re-trigger the AI call, and return 200 with gateToken.
+          await handleRepeatEnquiry({
+            orgId: org.id,
+            leadId: existingByPhone.id,
+            source: leadSource,
+            channel: source ?? "website",
+            courseInterest,
+            submissionId: requestUuid,
+            utmCampaign: utmCampaign ?? null,
+            utmSource: utmSource ?? null,
+          });
 
           await emitLeadCreated({
             orgId: org.id,

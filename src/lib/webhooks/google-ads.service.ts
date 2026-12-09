@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { PrismaClient, Prisma, LeadSource, LeadStatus } from "@prisma/client";
 import type { EmitLeadCreatedInput } from "@/lib/automation/emit-lead-created";
+import type { RepeatEnquiryInput } from "@/lib/leads/repeat-enquiry";
 
 // ─── Google Ads Lead Form webhook contract (developers.google.com/google-ads/webhook/docs/implementation) ───
 // POST JSON payload:
@@ -54,6 +55,8 @@ export type GoogleAdsWebhookDb = Pick<
 export interface GoogleAdsWebhookDeps {
   db: GoogleAdsWebhookDb;
   emitLeadCreated: (input: EmitLeadCreatedInput) => Promise<void>;
+  /** Repeat enquiry on an existing phone (reopen lost lead, score up, re-call). */
+  handleRepeatEnquiry?: (input: RepeatEnquiryInput) => Promise<unknown>;
   writeAudit: (input: {
     orgId: string;
     action: string;
@@ -328,6 +331,18 @@ export async function processGoogleAdsLead(params: {
             actorName: ACTOR_NAME,
             ipAddress: IP_ADDRESS,
           });
+          // Google retries of the SAME lead_id are replays, not repeat enquiries.
+          const racedCf = (raced.customFields ?? {}) as Record<string, unknown>;
+          if (racedCf.googleAdsLeadId !== leadId) {
+            await deps.handleRepeatEnquiry?.({
+              orgId,
+              leadId: raced.id,
+              source: SOURCE,
+              channel: "google_ads_lead_form",
+              courseInterest,
+              submissionId: leadId,
+            });
+          }
         }
         log({
           event: racedIsTest ? "google_ads_test_lead_duplicate" : "google_ads_lead_duplicate",

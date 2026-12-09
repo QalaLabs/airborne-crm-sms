@@ -511,3 +511,59 @@ test("batch: a transient Graph failure on any change makes the delivery retryabl
   assert.equal(result.kind, "provider_error");
   assert.equal(k.leads.length, 1, "the successful change is still saved; redelivery dedupes on leadgen_id");
 });
+
+// ─── Repeat enquiry (reopen / score / re-call) ───────────────────────────────
+
+test("repeat enquiry: a NEW leadgen_id for a known phone invokes the repeat handler once", async () => {
+  const k = makeDb();
+  const existing = seedLead(k, "9988776655");
+  const d = makeDeps(k.db);
+  const repeats: Array<Record<string, unknown>> = [];
+  const deps: MetaWebhookDeps = {
+    ...d.deps,
+    handleRepeatEnquiry: async (i) => {
+      repeats.push(i as unknown as Record<string, unknown>);
+    },
+  };
+  const r = await processMetaLeadGen({
+    orgId: ORG, orgSettings: null, appSecret: APP_SECRET, pageAccessToken: PAGE_TOKEN,
+    payload: validPayload, deps,
+  });
+  assert.equal(r.kind, "duplicate");
+  assert.equal(repeats.length, 1);
+  assert.equal(repeats[0]!.leadId, existing.id);
+  assert.equal(repeats[0]!.submissionId, "LGN-001");
+  assert.equal(repeats[0]!.source, "FACEBOOK_ADS");
+  assert.equal(k.leads.length, 1);
+});
+
+test("repeat enquiry: replay of the SAME leadgen_id never counts as a repeat", async () => {
+  const k = makeDb();
+  const d = makeDeps(k.db);
+  const repeats: unknown[] = [];
+  const deps: MetaWebhookDeps = { ...d.deps, handleRepeatEnquiry: async (i) => { repeats.push(i); } };
+  await processMetaLeadGen({
+    orgId: ORG, orgSettings: null, appSecret: APP_SECRET, pageAccessToken: PAGE_TOKEN,
+    payload: validPayload, deps,
+  });
+  const replay = await processMetaLeadGen({
+    orgId: ORG, orgSettings: null, appSecret: APP_SECRET, pageAccessToken: PAGE_TOKEN,
+    payload: validPayload, deps,
+  });
+  assert.equal(replay.kind, "replayed");
+  assert.equal(repeats.length, 0);
+});
+
+test("repeat enquiry: test leads never reach the repeat handler", async () => {
+  const k = makeDb();
+  seedLead(k, "9988776655");
+  const d = makeDeps(k.db);
+  const repeats: unknown[] = [];
+  const deps: MetaWebhookDeps = { ...d.deps, handleRepeatEnquiry: async (i) => { repeats.push(i); } };
+  await processMetaLeadGen({
+    orgId: ORG, orgSettings: null, appSecret: APP_SECRET, pageAccessToken: PAGE_TOKEN,
+    payload: { entry: [{ changes: [{ field: "leadgen", value: { leadgen_id: "LGN-TEST", is_test: true } }] }] },
+    deps,
+  });
+  assert.equal(repeats.length, 0);
+});

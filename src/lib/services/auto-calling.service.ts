@@ -104,7 +104,37 @@ export class AutoCallingService {
    * Enforces lead qualification checks, calling window, duplicate prevention,
    * and the strict 2-call maximum concurrency limit.
    */
-  static async handleNewLead(orgId: string, leadId: string): Promise<AutoCallResult> {
+  /** Parents' Webinar leads are handled by the webinar flow, not admission auto-dialing. */
+  static isWebinarLead(lead: {
+    source?: string | null;
+    tags?: string[] | null;
+    utmCampaign?: string | null;
+    customFields?: unknown;
+  }): boolean {
+    if ((lead.source ?? "").toLowerCase().includes("webinar")) return true;
+    if (
+      Array.isArray(lead.tags) &&
+      lead.tags.some((t) => {
+        const l = String(t).toLowerCase().trim();
+        return l === "webinar" || l.startsWith("parents_webinar");
+      })
+    )
+      return true;
+    if ((lead.utmCampaign ?? "").toLowerCase().includes("webinar")) return true;
+    const cf = lead.customFields;
+    if (cf && typeof cf === "object" && !Array.isArray(cf)) {
+      const o = cf as Record<string, unknown>;
+      if (o.webinar) return true;
+      if (typeof o.formName === "string" && o.formName.toLowerCase().includes("webinar")) return true;
+    }
+    return false;
+  }
+
+  static async handleNewLead(
+    orgId: string,
+    leadId: string,
+    options?: { repeatEnquiry?: boolean },
+  ): Promise<AutoCallResult> {
     if (process.env.AUTO_CALLING_ENABLED === "false") {
       return { status: "skipped", reason: "auto_calling_disabled" };
     }
@@ -120,12 +150,17 @@ export class AutoCallingService {
         state: true,
         status: true,
         source: true,
+        tags: true,
+        utmCampaign: true,
         courseInterest: true,
         customFields: true,
       },
     });
 
     if (!lead) return { status: "skipped", reason: "lead_not_found" };
+    if (this.isWebinarLead(lead) && process.env.WEBINAR_AUTO_CALLING_ENABLED !== "true") {
+      return { status: "skipped", reason: "webinar_lead_suppressed" };
+    }
     if (!lead.phone) return { status: "skipped", reason: "no_phone" };
 
     const nonCallable = new Set([
@@ -144,12 +179,22 @@ export class AutoCallingService {
       return { status: "skipped", reason: `non_callable_status_${lead.status}` };
     }
 
-    // Duplicate check: skip if this lead already has an existing call activity
+    // Duplicate check: skip if this lead already has an existing call activity.
+    // A reopened repeat enquiry is a fresh intent, so only an in-flight/queued
+    // call or one made in the last 24h blocks it (history of older calls stays).
     const existingCall = await prisma.leadActivity.findFirst({
       where: {
         leadId: lead.id,
         orgId,
         activityType: "CALL",
+        ...(options?.repeatEnquiry
+          ? {
+              OR: [
+                { outcome: { in: ["IN_PROGRESS", "QUEUED"] } },
+                { createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+              ],
+            }
+          : {}),
       },
       select: { id: true, outcome: true },
     });

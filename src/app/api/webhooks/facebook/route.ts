@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { emitLeadCreated } from "@/lib/automation/emit-lead-created";
+import { handleRepeatEnquiry } from "@/lib/leads/repeat-enquiry";
 import { AuditService } from "@/lib/services/audit.service";
 import { ActivityFeedService } from "@/lib/services/activity.service";
 import { env } from "@/lib/env";
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
       deps: {
         db: prisma,
         emitLeadCreated,
+        handleRepeatEnquiry: (input) => handleRepeatEnquiry(input),
         writeAudit: (input) => AuditService.write(input),
         writeActivityFeed: (input) => ActivityFeedService.write(input),
         fetchGraph: defaultFetchGraph,

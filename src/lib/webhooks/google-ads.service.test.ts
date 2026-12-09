@@ -506,3 +506,40 @@ test("cabin crew Google lead maps to cabin_crew via canonical course-routing", a
   const { normalizeCourseKey } = await import("@/lib/messaging/providers/interakt/course-routing");
   assert.equal(normalizeCourseKey(row?.courseInterest), "cabin_crew");
 });
+// ─── Repeat enquiry (reopen / score / re-call) ───────────────────────────────
+
+const REPEAT_PHONE_COLUMNS = (id: string) => ({
+  lead_id: id,
+  user_column_data: [
+    { column_id: "FULL_NAME", string_value: "Smith" },
+    { column_id: "PHONE_NUMBER", string_value: "+919876543210" },
+  ],
+});
+
+test("repeat enquiry: a NEW lead_id for a known phone invokes the repeat handler once", async () => {
+  const k = makeDb();
+  const d = makeDeps(k.db);
+  const repeats: Array<Record<string, unknown>> = [];
+  const deps: GoogleAdsWebhookDeps = {
+    ...d.deps,
+    handleRepeatEnquiry: async (i) => { repeats.push(i as unknown as Record<string, unknown>); },
+  };
+  await processGoogleAdsLead({ orgId: ORG, orgSettings: null, payload: REPEAT_PHONE_COLUMNS("g-first"), deps });
+  const r = await processGoogleAdsLead({ orgId: ORG, orgSettings: null, payload: REPEAT_PHONE_COLUMNS("g-second"), deps });
+  assert.equal(r.kind, "duplicate");
+  assert.equal(k.leads.length, 1);
+  assert.equal(repeats.length, 1);
+  assert.equal(repeats[0]!.submissionId, "g-second");
+  assert.equal(repeats[0]!.source, "GOOGLE_ADS");
+});
+
+test("repeat enquiry: Google retry of the SAME lead_id never counts as a repeat", async () => {
+  const k = makeDb();
+  const d = makeDeps(k.db);
+  const repeats: unknown[] = [];
+  const deps: GoogleAdsWebhookDeps = { ...d.deps, handleRepeatEnquiry: async (i) => { repeats.push(i); } };
+  await processGoogleAdsLead({ orgId: ORG, orgSettings: null, payload: REPEAT_PHONE_COLUMNS("g-same"), deps });
+  const replay = await processGoogleAdsLead({ orgId: ORG, orgSettings: null, payload: REPEAT_PHONE_COLUMNS("g-same"), deps });
+  assert.equal(replay.kind, "replayed");
+  assert.equal(repeats.length, 0);
+});
