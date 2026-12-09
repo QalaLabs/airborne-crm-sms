@@ -244,6 +244,8 @@ export async function executeRun(runId: string, stepApi: InngestStepApi): Promis
       }
       const ctx: ActionContext = { ...baseCtx, idempotencyKey: `${run.id}:${cursor}` };
       const actionResult = await executeAction(step, ctx, snapshot);
+      // Drop any stale retry timestamp so it can't be mistaken for an elapsed WAIT.
+      await prisma.workflowRun.updateMany({ where: { id: run.id }, data: { nextRunAt: null } });
       await markStatus(run.id, RUN_STATUS.RUNNING, { advanceTo: cursor + 1 });
       return actionResult;
     })) as { ok: boolean; skipped?: boolean; detail?: string };

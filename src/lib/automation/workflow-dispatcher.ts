@@ -44,12 +44,9 @@ export async function processWorkflowRunWithClaim(
       return { status: RUN_STATUS.RUNNING, stepsExecuted: 0 };
     }
 
-    if (run.nextRunAt) {
-      await prisma.workflowRun.update({
-        where: { id: runId },
-        data: { nextRunAt: null },
-      });
-    }
+    // Do NOT clear nextRunAt here: a due timestamp is how executeRun knows the
+    // current WAIT has elapsed. Clearing it made every WAIT look brand new, so it
+    // re-scheduled itself forever and later nurture days (D5, D7...) never sent.
 
     const stepApi = createDbStepApi(runId);
     try {
