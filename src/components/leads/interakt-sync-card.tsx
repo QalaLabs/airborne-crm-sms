@@ -5,6 +5,7 @@ import { Workflow, CheckCircle2, XCircle, MinusCircle } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+import { INTERAKT_DASHBOARD_URL } from "@/lib/whatsapp/interakt-link";
 
 interface InteraktLeadStatus {
   provider: string;
@@ -46,6 +47,38 @@ function Mark({ ok, label, detail }: { ok: boolean | null; label: string; detail
         {detail ? <span className="text-muted-foreground font-semibold"> — {detail}</span> : null}
       </span>
     </li>
+  );
+}
+
+/**
+ * Interakt does not send a webhook for messages an agent types in its own
+ * dashboard, so only customer replies and CRM/API sends are recorded here.
+ * Say so, and flag when the customer spoke last (a reply may exist in Interakt).
+ */
+function ConversationGapNote({ messages }: { messages: InteraktLeadStatus["recentMessages"] }) {
+  const latest = messages[0];
+  const lastInbound = messages.find((m) => m.direction === "IN");
+  return (
+    <div className="rounded-lg border border-white/10 bg-white/5 p-3 space-y-1.5">
+      {lastInbound ? (
+        <p className="text-[11px] text-white font-semibold">
+          Last customer reply {formatDateTime(lastInbound.createdAt)}
+          {latest?.direction === "IN" ? " · latest message in this chat is from the customer" : ""}
+        </p>
+      ) : null}
+      <p className="text-[11px] text-muted-foreground leading-snug">
+        Replies typed in the Interakt dashboard are not recorded here. Open{" "}
+        <a
+          href={INTERAKT_DASHBOARD_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-primary underline underline-offset-2"
+        >
+          Interakt
+        </a>{" "}
+        to see the full chat.
+      </p>
+    </div>
   );
 }
 
@@ -97,6 +130,7 @@ export function InteraktSyncCard({ leadId }: { leadId: string }) {
               }
             />
           </ul>
+          <ConversationGapNote messages={data.recentMessages} />
           {data.sync?.errorMessage ? (
             <p className="text-[11px] text-rose-400 font-semibold break-words">
               Reason: {data.sync.errorMessage}
