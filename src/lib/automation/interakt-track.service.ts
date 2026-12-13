@@ -103,6 +103,11 @@ export interface InteraktTrackDeps {
     metadata: Record<string, unknown>;
   }) => Promise<void>;
   resolveWorkflowRef?: (orgId: string, courseKey: string) => Promise<string | null>;
+  /**
+   * False when the staff member switched this course's nurture off in Automation
+   * settings. Omitted in tests => treated as active.
+   */
+  isAutomationActive?: (orgId: string, courseKey: string) => Promise<boolean>;
 }
 
 export function isRetryableTrackResult(result: SendResult): boolean {
@@ -216,8 +221,18 @@ async function defaultResolveWorkflowRef(orgId: string, courseKey: string): Prom
   return row?.workflowRef ?? null;
 }
 
+async function defaultIsAutomationActive(orgId: string, courseKey: string): Promise<boolean> {
+  const row = await prisma.interaktAutomation.findFirst({
+    where: { orgId, courseKey, triggerEvent: INTERAKT_LEAD_CREATED_EVENT },
+    select: { isActive: true },
+  });
+  // No catalog row for this course => nothing to switch off.
+  return row ? row.isActive : true;
+}
+
 export function createDefaultInteraktTrackDeps(): InteraktTrackDeps {
   return {
+    isAutomationActive: defaultIsAutomationActive,
     getWhatsAppProvider: () => getProvider("WHATSAPP"),
     findLead: defaultFindLead,
     findSync: defaultFindSync,
@@ -332,6 +347,17 @@ async function syncLeadCreated(
       },
     });
   };
+
+  if (deps.isAutomationActive && !(await deps.isAutomationActive(orgId, courseKey))) {
+    await persist("skipped", {
+      skipReason: "automation_disabled",
+      title: activityTitle({ contact: false, event: false, failed: false, skipped: true }),
+      notes: "This course's WhatsApp nurture is switched off in Automation settings. lead_created was not sent to Interakt.",
+      outcome: "skipped",
+      metadata: { reason: "automation_disabled" },
+    });
+    return;
+  }
 
   if (!(provider instanceof InteraktProvider) || !provider.isConfigured()) {
     await persist("skipped", {

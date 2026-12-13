@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db/client";
 import { NotificationService } from "@/lib/services/notification.service";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 import { RUN_STATUS } from "@/lib/workflow/types";
 import type { AppEvent } from "@/types";
 
@@ -57,6 +58,7 @@ async function handleLeadAssigned(event: AppEvent): Promise<void> {
     counselorId?: string;
   };
   if (typeof d.counselorId !== "string" || typeof d.leadId !== "string") return;
+  if (!(await isAutomationEnabled(event.orgId, "email.lead_assigned"))) return;
 
   const [counselor, lead] = await Promise.all([
     prisma.user.findFirst({ where: { id: d.counselorId, orgId: event.orgId }, select: { email: true, name: true } }),
@@ -87,6 +89,7 @@ async function handleAdmissionCreated(event: AppEvent): Promise<void> {
     leadId?: string;
   };
   if (typeof d.leadId !== "string" || typeof d.admissionId !== "string") return;
+  if (!(await isAutomationEnabled(event.orgId, "email.admission_created"))) return;
 
   const lead = await prisma.lead.findFirst({
     where: { id: d.leadId, orgId: event.orgId },
@@ -125,6 +128,7 @@ async function handlePaymentReceived(event: AppEvent): Promise<void> {
     receiptNo?: string;
   };
   if (typeof d.paymentId !== "string") return;
+  if (!(await isAutomationEnabled(event.orgId, "email.payment_received_notification"))) return;
 
   let recipientEmail: string | null = null;
   if (typeof d.studentId === "string") {

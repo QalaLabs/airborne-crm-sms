@@ -1,5 +1,6 @@
 import { AdmissionRepository, ADMISSION_SELECT } from "@/lib/repositories/admission.repository";
 import { AuditService } from "@/lib/services/audit.service";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 import { ActivityFeedService } from "@/lib/services/activity.service";
 import { FeePlanService } from "@/lib/services/fee-plan.service";
 import { emitEvent } from "@/lib/events/inngest";
@@ -805,7 +806,7 @@ export class AdmissionService {
             const recipientName = adm?.student
               ? `${adm.student.firstName} ${adm.student.lastName}`
               : (adm?.lead?.name || "Student");
-            if (recipientEmail) {
+            if (recipientEmail && (await isAutomationEnabled(ctx.orgId, "email.enrollment_confirmation"))) {
               const { getProvider } = await import("@/lib/messaging");
               const provider = getProvider("EMAIL");
               if (provider.isConfigured()) {

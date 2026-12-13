@@ -1,6 +1,7 @@
 import { PaymentRepository } from "@/lib/repositories/payment.repository";
 import { AdmissionRepository } from "@/lib/repositories/admission.repository";
 import { AuditService } from "@/lib/services/audit.service";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 import { ActivityFeedService } from "@/lib/services/activity.service";
 import { emitEvent } from "@/lib/events/inngest";
 import { prisma } from "@/lib/db/client";
@@ -208,7 +209,7 @@ export class PaymentService {
             const recipientName = adm?.student
               ? `${adm.student.firstName} ${adm.student.lastName}`
               : (adm?.lead?.name || "Student");
-            if (recipientEmail) {
+            if (recipientEmail && (await isAutomationEnabled(ctx.orgId, "email.payment_receipt"))) {
               const { getProvider } = await import("@/lib/messaging");
               const provider = getProvider("EMAIL");
               if (provider.isConfigured()) {

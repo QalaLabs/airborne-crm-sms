@@ -5,6 +5,7 @@ import { processWorkflowRunWithClaim } from "@/lib/automation/workflow-dispatche
 import { AuditService } from "@/lib/services/audit.service";
 import { ActivityFeedService } from "@/lib/services/activity.service";
 import { NotificationService } from "@/lib/services/notification.service";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 import { resolvePath } from "./conditions";
 import type { ActionContext, ActionResult, WorkflowStep } from "./types";
 
@@ -141,6 +142,9 @@ export async function executeAction(
     }
 
     case "SEND_EMAIL": {
+      if (!(await isAutomationEnabled(ctx.orgId, "email.workflow_steps"))) {
+        return { ok: true, skipped: true, detail: "Workflow emails are switched off in Automation settings" };
+      }
       const recipient = resolvePath(snapshotCtx, "email");
       if (typeof recipient !== "string" || !recipient) {
         return { ok: true, skipped: true, detail: "No email on file" };

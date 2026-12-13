@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db/client";
 import { getProvider } from "@/lib/messaging";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 
 export interface StageEmailParams {
   orgId: string;
@@ -26,6 +27,7 @@ export class StageEmailService {
       });
 
       if (!lead?.email) return false;
+      if (!(await isAutomationEnabled(orgId, "email.stage_transition"))) return false;
 
       const program = courseName || lead.courseInterest || "DGCA CPL Ground School";
       const name = lead.name || "Aviation Aspirant";

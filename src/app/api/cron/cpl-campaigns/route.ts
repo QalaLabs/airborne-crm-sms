@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { cronAuthHttpStatus, verifyCronSecret } from "@/lib/automation/cron-auth";
 import { getProvider } from "@/lib/messaging";
+import { isAutomationEnabled } from "@/lib/automation/automation-controls";
 
 export async function GET(req: NextRequest) {
   return handleCron(req);
@@ -45,6 +46,13 @@ async function handleCron(req: NextRequest) {
   const waProvider = getProvider("WHATSAPP");
 
   for (const org of orgs) {
+    const [waDripOn, emailDripOn] = await Promise.all([
+      isAutomationEnabled(org.id, "whatsapp.cpl_drip"),
+      isAutomationEnabled(org.id, "email.cpl_drip"),
+    ]);
+    // Both channels off: skip the org entirely so leads are not tagged as dripped.
+    if (!waDripOn && !emailDripOn) continue;
+
     const leads = await prisma.lead.findMany({
       where: {
         orgId: org.id,
@@ -100,7 +108,7 @@ async function handleCron(req: NextRequest) {
       if (!tier || !newTag) continue;
 
       // 1. Dispatch via WhatsApp if phone exists & provider configured
-      if (lead.phone && waProvider.isConfigured()) {
+      if (waDripOn && lead.phone && waProvider.isConfigured()) {
         try {
           await waProvider.send({
             to: lead.phone,
@@ -115,7 +123,7 @@ async function handleCron(req: NextRequest) {
       }
 
       // 2. Dispatch via Email if email exists & provider configured
-      if (lead.email && emailProvider.isConfigured()) {
+      if (emailDripOn && lead.email && emailProvider.isConfigured()) {
         try {
           await emailProvider.send({
             to: lead.email,
