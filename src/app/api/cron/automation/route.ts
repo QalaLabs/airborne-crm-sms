@@ -12,6 +12,7 @@ import { CourseService } from "@/lib/services/course.service";
 import { ResourceService } from "@/lib/services/resource.service";
 import { LeadTrashService } from "@/lib/services/lead-trash.service";
 import { AutoCallingService } from "@/lib/services/auto-calling.service";
+import { NurtureRecoveryService } from "@/lib/automation/nurture-recovery.service";
 
 export async function POST(req: NextRequest) {
   const auth = verifyCronSecret(req);
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
       resourcesPublished,
       leadTrash,
       autoCallQueue,
+      nurtureRecovery,
     ] = await Promise.all([
       collectAutomationMetrics(),
       reconcileDueWorkflowRuns(50),
@@ -43,6 +45,7 @@ export async function POST(req: NextRequest) {
       ResourceService.publishScheduledResources(),
       LeadTrashService.purgeExpired(),
       AutoCallingService.processAllQueues(),
+      NurtureRecoveryService.run(),
     ]);
 
     return NextResponse.json({
@@ -57,6 +60,7 @@ export async function POST(req: NextRequest) {
       resourcesPublished,
       leadTrash,
       autoCallQueue,
+      nurtureRecovery,
     });
   } catch (err) {
     console.error("[Cron/automation] failed", err);

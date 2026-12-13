@@ -1,4 +1,5 @@
 import { WorkflowRunYield } from "@/lib/automation/step-api";
+import { isNurtureTemplate, isWithinNurtureWindow, nextNurtureWindowStart } from "./nurture-send-window";
 import { prisma } from "@/lib/db/client";
 import { validUuid } from "@/lib/events/actor";
 import { AuditService } from "@/lib/services/audit.service";
@@ -236,11 +237,26 @@ export async function executeRun(runId: string, stepApi: InngestStepApi): Promis
       return { status: RUN_STATUS.STOPPED, stepsExecuted: executed };
     }
 
+    // ── Nurture send window ──────────────────────────────────────────────────
+    // CPL nurture templates only go out 10:00–20:00 IST (Meta throttles night sends
+    // far more). Outside the window, park the run until the next 10:00 IST without
+    // advancing, exactly like a WAIT; it resumes at this same step.
+    if (step.type === "SEND_WHATSAPP" && isNurtureTemplate(step.templateName) && !isWithinNurtureWindow()) {
+      await prisma.workflowRun.update({
+        where: { id: run.id },
+        data: { nextRunAt: nextNurtureWindowStart() },
+      });
+      throw new WorkflowRunYield();
+    }
+
     // ── Regular action ───────────────────────────────────────────────────────
     const result = (await stepApi.run(`action-${cursor}`, async () => {
       const snapshot = await loadEntitySnapshot(run.orgId, run.entityType, run.entityId);
       if (!snapshot) {
-        return { ok: true, skipped: true, detail: "Entity not found" } as const;
+        // The entity (e.g. a purged lead) is gone: end the run instead of leaving it
+        // RUNNING forever without advancing.
+        await markStatus(run.id, RUN_STATUS.STOPPED, { stoppedReason: "Entity not found" });
+        return { ok: true, skipped: true, detail: "Entity not found", entityMissing: true } as const;
       }
       const ctx: ActionContext = { ...baseCtx, idempotencyKey: `${run.id}:${cursor}` };
       const actionResult = await executeAction(step, ctx, snapshot);
@@ -248,7 +264,11 @@ export async function executeRun(runId: string, stepApi: InngestStepApi): Promis
       await prisma.workflowRun.updateMany({ where: { id: run.id }, data: { nextRunAt: null } });
       await markStatus(run.id, RUN_STATUS.RUNNING, { advanceTo: cursor + 1 });
       return actionResult;
-    })) as { ok: boolean; skipped?: boolean; detail?: string };
+    })) as { ok: boolean; skipped?: boolean; detail?: string; entityMissing?: boolean };
+
+    if (result.entityMissing) {
+      return { status: RUN_STATUS.STOPPED, stepsExecuted: executed };
+    }
 
     executed += 1;
     cursor += 1;
